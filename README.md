@@ -65,13 +65,12 @@ Later: SAML, LDAP user federation, fine-grained authz, theme marketplace.
 .
 ├── .pinto/                 # Scrum backlog (PBIs, sprints) — source of truth for work
 ├── crates/                 # Rust workspace
-│   ├── velumobex/          # binary: HTTP edge, wiring, bootstrap
-│   ├── velumobex-domain/   # pure domain types and rules
-│   ├── velumobex-store/    # store trait + sqlite / redis impls
-│   ├── velumobex-protocol/ # OIDC / OAuth endpoints and types
-│   ├── velumobex-crypto/   # hashing, JWT, keys (no custom crypto)
-│   ├── velumobex-admin/    # Admin REST API
-│   ├── velumobex-events/   # append-only domain event log
+│   ├── velumobex/              # binary: composition, router, bootstrap
+│   ├── velumobex-domain/       # types, invariants, event kinds
+│   ├── velumobex-store/        # UoW port + sqlite (redis later)
+│   ├── velumobex-crypto/       # pure crypto (no store)
+│   ├── velumobex-admin/        # Admin HTTP adapter
+│   ├── velumobex-protocol/     # OIDC HTTP adapter (realm-scoped)
 │   └── velumobex-observability/
 ├── moonbit/                # optional UI + edge server (Wave 4+)
 ├── openapi/                # Admin API specs (agents and humans)
