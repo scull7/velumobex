@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::Router;
 use std::net::SocketAddr;
+use velumobex_observability::{new_request_id, span_request, ObservabilityConfig};
 
 /// Builds the application router.
 pub fn app() -> Router {
@@ -17,15 +18,20 @@ fn link_workspace_crates() {
     assert!(velumobex_store::domain_linked());
     let _: velumobex_domain::time::SystemClock = velumobex_domain::time::SystemClock;
     let _: velumobex_crypto::Placeholder = velumobex_crypto::Placeholder;
-    let _: velumobex_observability::Placeholder = velumobex_observability::Placeholder;
 }
 
 async fn healthz() -> (StatusCode, &'static str) {
+    let request_id = new_request_id().unwrap_or_else(|_| "unknown".to_owned());
+    let _span = span_request(&request_id).entered();
+    tracing::info!(request_id = %request_id, "healthz");
     (StatusCode::OK, "ok")
 }
 
 #[tokio::main]
 async fn main() {
+    let _obs =
+        velumobex_observability::init(ObservabilityConfig::default()).expect("observability init");
+
     link_workspace_crates();
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 8080));

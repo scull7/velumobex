@@ -19,6 +19,7 @@ velumobex-observability = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true }
+tracing = "0.1"
 
 [dev-dependencies]
 http-body-util = { workspace = true }
