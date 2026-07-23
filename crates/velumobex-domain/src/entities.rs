@@ -1,6 +1,7 @@
 //! Core domain aggregates (in-memory shapes; no persistence).
 
 use crate::id::{ClientId, KeyId, RealmId, SessId, VoidId};
+use std::time::SystemTime;
 
 /// Isolation boundary for users, clients, keys, and sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +88,62 @@ pub struct SigningKeyMeta {
     pub realm_id: RealmId,
     /// JWK `kid` published on JWKS.
     pub kid: String,
+}
+
+/// Signing key persistence record: public material + filesystem path to private key.
+///
+/// Private key **bytes** are never stored in the durable store; operators protect
+/// the file at [`Self::private_key_path`] (e.g. mode `0600`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SigningKeyRecord {
+    /// Public key metadata.
+    pub meta: SigningKeyMeta,
+    /// Public JWK JSON (or equivalent) published on JWKS.
+    pub public_jwk: String,
+    /// Filesystem path to private key material (not the key bytes).
+    pub private_key_path: String,
+}
+
+/// One-time OAuth authorization code (hashed secret only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthCode {
+    /// Owning realm.
+    pub realm_id: RealmId,
+    /// Client the code was issued to.
+    pub client_id: ClientId,
+    /// Subject the code is for.
+    pub user_id: VoidId,
+    /// Hash of the authorization code (never cleartext).
+    pub code_hash: String,
+    /// Redirect URI bound at issue time.
+    pub redirect_uri: String,
+    /// PKCE code challenge.
+    pub code_challenge: String,
+    /// PKCE method (Slice 1: `S256`).
+    pub code_challenge_method: String,
+    /// Expiry instant.
+    pub expires_at: SystemTime,
+    /// Optional session that minted the code.
+    pub session_id: Option<SessId>,
+}
+
+/// Opaque refresh token record (hashed secret only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefreshToken {
+    /// Owning realm.
+    pub realm_id: RealmId,
+    /// Client the token was issued to.
+    pub client_id: ClientId,
+    /// Subject.
+    pub user_id: VoidId,
+    /// Hash of the refresh token (never cleartext).
+    pub token_hash: String,
+    /// Expiry instant.
+    pub expires_at: SystemTime,
+    /// When true, token must be rejected.
+    pub revoked: bool,
+    /// Optional session bound at issue time.
+    pub session_id: Option<SessId>,
 }
 
 #[cfg(test)]
