@@ -1,0 +1,9 @@
+[package]
+name = "velumobex-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Persistence adapters for Velumobex"
+
+[dependencies]
+velumobex-domain = { workspace = true }
