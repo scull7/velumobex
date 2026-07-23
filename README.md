@@ -28,7 +28,7 @@ Not a drop-in Keycloak clone. Clean-slate APIs and data model. Targeted compatib
 | AuthZ (early) | Realm roles + client roles + groups; fine-grained later |
 | Tokens | JWT access + ID tokens; opaque refresh (server-side, revocable) |
 | Keys | Per-realm asymmetric signing; JWKS |
-| IDs | Prefixed nanoIDs — `void_` (user), `realm_`, `client_`, `role_`, `group_`, `sess_`, `evt_`, `key_` |
+| IDs | Prefixed nanoIDs — `void_` (user), `realm_`, `client_`, `sess_`, `evt_`, `key_` (role_/group_ later) |
 | Admin | Admin REST is source of truth; CLI is an HTTP client |
 | Bootstrap | One-time bootstrap when store is empty; no lasting backdoor |
 | Agents | OpenAPI + JSON errors, scriptable CLI, MCP later — same authz as humans |
