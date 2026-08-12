@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// `POST /admin/v1/realms` body.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateRealmRequest {
     /// Human-readable unique realm name.
     pub name: String,
@@ -19,13 +19,13 @@ pub struct RealmResponse {
 }
 
 /// `POST /admin/v1/realms/{realm_id}/users` body.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateUserRequest {
     /// Optional login name.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     /// Optional email.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     /// Initial password (hashed at rest; never returned).
     pub password: String,
@@ -49,7 +49,7 @@ pub struct UserResponse {
 }
 
 /// `POST /admin/v1/realms/{realm_id}/clients` body.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateClientRequest {
     /// Allowed redirect URIs (required, non-empty).
     pub redirect_uris: Vec<String>,

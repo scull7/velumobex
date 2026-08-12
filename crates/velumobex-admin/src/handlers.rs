@@ -20,6 +20,14 @@ pub async fn create_realm(
     Ok((StatusCode::CREATED, Json(response)))
 }
 
+/// `GET /admin/v1/realms`
+pub async fn list_realms(
+    State(state): State<AdminState>,
+) -> Result<Json<Vec<RealmResponse>>, AdminError> {
+    let response = run_blocking(move || service::list_realms(&state)).await?;
+    Ok(Json(response))
+}
+
 /// `GET /admin/v1/realms/{realm_id}`
 pub async fn get_realm(
     State(state): State<AdminState>,
@@ -39,6 +47,15 @@ pub async fn create_user(
     Ok((StatusCode::CREATED, Json(response)))
 }
 
+/// `GET /admin/v1/realms/{realm_id}/users`
+pub async fn list_users(
+    State(state): State<AdminState>,
+    Path(realm_id): Path<String>,
+) -> Result<Json<Vec<UserResponse>>, AdminError> {
+    let response = run_blocking(move || service::list_users(&state, &realm_id)).await?;
+    Ok(Json(response))
+}
+
 /// `GET /admin/v1/realms/{realm_id}/users/{user_id}`
 pub async fn get_user(
     State(state): State<AdminState>,
@@ -56,6 +73,15 @@ pub async fn create_client(
 ) -> Result<(StatusCode, Json<ClientResponse>), AdminError> {
     let response = run_blocking(move || service::create_client(&state, &realm_id, body)).await?;
     Ok((StatusCode::CREATED, Json(response)))
+}
+
+/// `GET /admin/v1/realms/{realm_id}/clients`
+pub async fn list_clients(
+    State(state): State<AdminState>,
+    Path(realm_id): Path<String>,
+) -> Result<Json<Vec<ClientResponse>>, AdminError> {
+    let response = run_blocking(move || service::list_clients(&state, &realm_id)).await?;
+    Ok(Json(response))
 }
 
 /// `GET /admin/v1/realms/{realm_id}/clients/{client_id}`

@@ -73,6 +73,13 @@ pub trait UnitOfWork {
     /// Returns backend errors.
     fn get_realm_by_name(&mut self, name: &str) -> Result<Option<Realm>, StoreError>;
 
+    /// Lists all realms, ordered by name ascending.
+    ///
+    /// # Errors
+    ///
+    /// Returns backend errors.
+    fn list_realms(&mut self) -> Result<Vec<Realm>, StoreError>;
+
     // --- users + credentials ---
 
     /// Inserts or replaces a user.
@@ -99,6 +106,24 @@ pub trait UnitOfWork {
         realm_id: &RealmId,
         username: &str,
     ) -> Result<Option<User>, StoreError>;
+
+    /// Finds a user by realm-scoped email (exact match).
+    ///
+    /// # Errors
+    ///
+    /// Returns backend errors.
+    fn find_user_by_email(
+        &mut self,
+        realm_id: &RealmId,
+        email: &str,
+    ) -> Result<Option<User>, StoreError>;
+
+    /// Lists users in a realm, ordered by id ascending.
+    ///
+    /// # Errors
+    ///
+    /// Returns backend errors.
+    fn list_users(&mut self, realm_id: &RealmId) -> Result<Vec<User>, StoreError>;
 
     /// Inserts or replaces a credential by handle.
     ///
@@ -129,6 +154,13 @@ pub trait UnitOfWork {
     ///
     /// Returns backend errors.
     fn get_client(&mut self, id: &ClientId) -> Result<Option<Client>, StoreError>;
+
+    /// Lists clients in a realm, ordered by id ascending.
+    ///
+    /// # Errors
+    ///
+    /// Returns backend errors.
+    fn list_clients(&mut self, realm_id: &RealmId) -> Result<Vec<Client>, StoreError>;
 
     // --- sessions ---
 

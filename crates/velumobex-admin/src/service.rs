@@ -88,6 +88,18 @@ pub fn get_realm(state: &AdminState, realm_id: &str) -> Result<RealmResponse, Ad
     })
 }
 
+/// Lists all realms (name ascending).
+pub fn list_realms(state: &AdminState) -> Result<Vec<RealmResponse>, AdminError> {
+    let realms = state.store.with_uow(|uow| uow.list_realms())?;
+    Ok(realms
+        .into_iter()
+        .map(|r| RealmResponse {
+            id: r.id.to_string(),
+            name: r.name,
+        })
+        .collect())
+}
+
 /// Creates a user with an initial password (hash only at rest).
 pub fn create_user(
     state: &AdminState,
@@ -177,6 +189,28 @@ pub fn get_user(
     })
 }
 
+/// Lists users in a realm; missing realm yields 404.
+pub fn list_users(state: &AdminState, realm_id: &str) -> Result<Vec<UserResponse>, AdminError> {
+    let realm_id = parse_realm_id(realm_id)?;
+    let users = state.store.with_uow(|uow| {
+        if uow.get_realm(&realm_id)?.is_none() {
+            return Ok(Err(AdminError::NotFound));
+        }
+        Ok(Ok(uow.list_users(&realm_id)?))
+    });
+    let users = flatten_uow(users)?;
+    Ok(users
+        .into_iter()
+        .map(|u| UserResponse {
+            id: u.id.to_string(),
+            realm_id: u.realm_id.to_string(),
+            username: u.username,
+            email: u.email,
+            disabled: u.disabled,
+        })
+        .collect())
+}
+
 /// Creates a public client with required redirect URIs.
 pub fn create_client(
     state: &AdminState,
@@ -246,6 +280,27 @@ pub fn get_client(
         redirect_uris: client.redirect_uris,
         public: client.public,
     })
+}
+
+/// Lists clients in a realm; missing realm yields 404.
+pub fn list_clients(state: &AdminState, realm_id: &str) -> Result<Vec<ClientResponse>, AdminError> {
+    let realm_id = parse_realm_id(realm_id)?;
+    let clients = state.store.with_uow(|uow| {
+        if uow.get_realm(&realm_id)?.is_none() {
+            return Ok(Err(AdminError::NotFound));
+        }
+        Ok(Ok(uow.list_clients(&realm_id)?))
+    });
+    let clients = flatten_uow(clients)?;
+    Ok(clients
+        .into_iter()
+        .map(|c| ClientResponse {
+            id: c.id.to_string(),
+            realm_id: c.realm_id.to_string(),
+            redirect_uris: c.redirect_uris,
+            public: c.public,
+        })
+        .collect())
 }
 
 fn flatten_uow<T>(result: Result<Result<T, AdminError>, StoreError>) -> Result<T, AdminError> {

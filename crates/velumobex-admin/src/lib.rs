@@ -9,6 +9,10 @@ mod service;
 mod state;
 
 pub use auth::{verify_bootstrap_bearer, BOOTSTRAP_BEARER_HANDLE};
+pub use dto::{
+    ClientResponse, CreateClientRequest, CreateRealmRequest, CreateUserRequest, RealmResponse,
+    UserResponse,
+};
 pub use error::{AdminError, ErrorBody};
 pub use state::AdminState;
 
@@ -19,11 +23,14 @@ use axum::Router;
 /// Builds the admin REST router (`/admin/v1/...`) with bootstrap bearer auth.
 pub fn router(state: AdminState) -> Router {
     Router::new()
-        .route("/admin/v1/realms", post(handlers::create_realm))
+        .route(
+            "/admin/v1/realms",
+            post(handlers::create_realm).get(handlers::list_realms),
+        )
         .route("/admin/v1/realms/{realm_id}", get(handlers::get_realm))
         .route(
             "/admin/v1/realms/{realm_id}/users",
-            post(handlers::create_user),
+            post(handlers::create_user).get(handlers::list_users),
         )
         .route(
             "/admin/v1/realms/{realm_id}/users/{user_id}",
@@ -31,7 +38,7 @@ pub fn router(state: AdminState) -> Router {
         )
         .route(
             "/admin/v1/realms/{realm_id}/clients",
-            post(handlers::create_client),
+            post(handlers::create_client).get(handlers::list_clients),
         )
         .route(
             "/admin/v1/realms/{realm_id}/clients/{client_id}",
@@ -214,6 +221,43 @@ mod tests {
         )
         .await;
         assert_eq!(get_client.status(), StatusCode::OK);
+
+        let list_realms = get_auth(&app, "/admin/v1/realms", Some(BEARER)).await;
+        assert_eq!(list_realms.status(), StatusCode::OK);
+        let realms = json_body(list_realms).await;
+        assert!(realms
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|r| r["id"] == realm_id));
+
+        let list_users = get_auth(
+            &app,
+            &format!("/admin/v1/realms/{realm_id}/users"),
+            Some(BEARER),
+        )
+        .await;
+        assert_eq!(list_users.status(), StatusCode::OK);
+        let users = json_body(list_users).await;
+        assert!(users
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|u| u["id"] == user_id));
+
+        let list_clients = get_auth(
+            &app,
+            &format!("/admin/v1/realms/{realm_id}/clients"),
+            Some(BEARER),
+        )
+        .await;
+        assert_eq!(list_clients.status(), StatusCode::OK);
+        let clients = json_body(list_clients).await;
+        assert!(clients
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|c| c["id"] == client_id));
 
         // Signing key seed exists under data_dir/keys
         let keys_dir = dir.path().join("keys");

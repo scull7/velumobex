@@ -3,14 +3,14 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use velumobex_crypto::CryptoError;
 use velumobex_domain::IdError;
 use velumobex_store::StoreError;
 
 /// Machine-stable JSON body for admin API errors.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
     /// Stable error code (snake_case).
     pub error: String,

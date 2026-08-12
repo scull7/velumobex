@@ -11,6 +11,23 @@ security:
   - bootstrapBearer: []
 paths:
   /admin/v1/realms:
+    get:
+      operationId: listRealms
+      summary: List realms
+      tags: [realms]
+      responses:
+        "200":
+          description: Realms (name ascending)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Realm"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createRealm
       summary: Create a realm
@@ -62,6 +79,27 @@ paths:
           $ref: "#/components/responses/Internal"
 
   /admin/v1/realms/{realm_id}/users:
+    get:
+      operationId: listUsers
+      summary: List users in a realm
+      tags: [users]
+      parameters:
+        - $ref: "#/components/parameters/RealmId"
+      responses:
+        "200":
+          description: Users (id ascending; no password)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createUser
       summary: Create a user with initial password
@@ -118,6 +156,27 @@ paths:
           $ref: "#/components/responses/Internal"
 
   /admin/v1/realms/{realm_id}/clients:
+    get:
+      operationId: listClients
+      summary: List clients in a realm
+      tags: [clients]
+      parameters:
+        - $ref: "#/components/parameters/RealmId"
+      responses:
+        "200":
+          description: Clients (id ascending)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Client"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createClient
       summary: Create a public OAuth client
