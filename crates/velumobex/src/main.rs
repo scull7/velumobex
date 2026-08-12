@@ -17,7 +17,7 @@ fn link_workspace_crates() {
     assert!(velumobex_protocol::domain_linked());
     let _ = std::any::type_name::<velumobex_store::SqliteStore>();
     let _: velumobex_domain::time::SystemClock = velumobex_domain::time::SystemClock;
-    let _: velumobex_crypto::Placeholder = velumobex_crypto::Placeholder;
+    let _ = std::any::type_name::<velumobex_crypto::CryptoError>();
 }
 
 async fn healthz() -> (StatusCode, &'static str) {
