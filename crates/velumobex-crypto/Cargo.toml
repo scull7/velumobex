@@ -1,0 +1,8 @@
+[package]
+name = "velumobex-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cryptographic primitives for Velumobex"
+
+[dependencies]

@@ -1,0 +1,9 @@
+[package]
+name = "velumobex-admin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Admin HTTP surface for Velumobex"
+
+[dependencies]
+velumobex-domain = { workspace = true }

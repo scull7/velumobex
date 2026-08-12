@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/velumobex",
+    "crates/velumobex-domain",
+    "crates/velumobex-store",
+    "crates/velumobex-crypto",
+    "crates/velumobex-admin",
+    "crates/velumobex-protocol",
+    "crates/velumobex-observability",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/nathansculli/velumobex"
+
+[workspace.dependencies]
+velumobex-domain = { path = "crates/velumobex-domain" }
+velumobex-store = { path = "crates/velumobex-store" }
+velumobex-crypto = { path = "crates/velumobex-crypto" }
+velumobex-admin = { path = "crates/velumobex-admin" }
+velumobex-protocol = { path = "crates/velumobex-protocol" }
+velumobex-observability = { path = "crates/velumobex-observability" }
+
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
