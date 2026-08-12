@@ -294,6 +294,7 @@ velumobex admin whoami --json
 | [docs/adr/](./docs/adr/) | Architecture decisions |
 | `openapi/` | Admin API contract (as it ships) |
 | `.pinto/` | What to build next |
+| [docs/pinto-github-issues.md](./docs/pinto-github-issues.md) | Pinto ↔ GitHub issue map |
 | this README | Orientation and runbook |
 
 ## License
