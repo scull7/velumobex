@@ -1,12 +1,12 @@
 # velumobex
 
-A clean-slate IdP aimed at Keycloak-level feature parity. Rust owns the security and performance path. MoonBit owns the optional UI add-on. Standards first (OIDC and friends). Learning project with production-minded security on the critical path.
+A clean-slate IdP aimed at Keycloak-level feature parity. Rust owns the security and performance path. Optional UI/edge add-on uses **Elm** (front-end) and **Melange** (edge/backend glue, ports). Standards first (OIDC and friends). Learning project with production-minded security on the critical path.
 
 **velum obex** — the veil and the bolt. Identity behind a hard door.
 
 ## What it is
 
-Headless identity provider. One modular Rust binary. Optional MoonBit admin/login UI at the edge (Cloudflare Worker-style), not required to run the IdP.
+Headless identity provider. One modular Rust binary. Optional admin/login UI at the edge (Cloudflare Worker-style), not required to run the IdP.
 
 Long-term goal: full feature parity with Keycloak. Near-term goal: a dogfoodable OIDC core you can trust.
 
@@ -20,7 +20,7 @@ Not a drop-in Keycloak clone. Clean-slate APIs and data model. Targeted compatib
 | Isolation | **Realm** = hard boundary (users, clients, keys, sessions) |
 | Federation | Links between realms / external IdPs (not the isolation model) |
 | Runtime | One modular Rust binary; crisp internal crates |
-| UI | Optional MoonBit add-on at the edge; headless-first |
+| UI / edge add-on | Optional; **Elm** UI + **Melange** edge/ports; headless-first |
 | Sessions / tokens | Rust owns cookies, `/authorize`, `/token`, signing keys |
 | Durable store | Customer picks **SQLite** (SQL) or **Redis** (NoSQL) |
 | Cache | **kevy** preferred; Redis optional |
@@ -28,7 +28,7 @@ Not a drop-in Keycloak clone. Clean-slate APIs and data model. Targeted compatib
 | AuthZ (early) | Realm roles + client roles + groups; fine-grained later |
 | Tokens | JWT access + ID tokens; opaque refresh (server-side, revocable) |
 | Keys | Per-realm asymmetric signing; JWKS |
-| IDs | Prefixed nanoIDs — `void_` (user), `realm_`, `client_`, `role_`, `group_`, `sess_`, `evt_`, `key_` |
+| IDs | Prefixed nanoIDs — `void_` (user), `realm_`, `client_`, `sess_`, `evt_`, `key_` (role_/group_ later) |
 | Admin | Admin REST is source of truth; CLI is an HTTP client |
 | Bootstrap | One-time bootstrap when store is empty; no lasting backdoor |
 | Agents | OpenAPI + JSON errors, scriptable CLI, MCP later — same authz as humans |
@@ -38,6 +38,21 @@ Not a drop-in Keycloak clone. Clean-slate APIs and data model. Targeted compatib
 | Management plane | Distinguished **`ops`** realm for platform admins |
 | Observability | Structured logs + OpenTelemetry traces + core metrics from day one |
 | Quality bar | Missing features OK; auth bugs are not |
+
+### Front-end / edge stack (Wave 4+)
+
+| Layer | Tech | Owns |
+| --- | --- | --- |
+| Browser UI | [Elm](https://elm-lang.org) | Admin console and account/login UI components |
+| Edge / non-critical server | [Melange](https://melange.re/v7.0.1/) | Edge workers, HTTP glue, **Elm ports** and anything Elm cannot do alone |
+| IdP critical path | **Rust** | Tokens, crypto, sessions, store, OIDC/Admin APIs |
+
+Rules that do not change:
+
+- UI is an **optional add-on**; Rust IdP is fully usable headless.
+- Edge never mints tokens and never holds realm signing keys.
+- Elm/Melange talk to Rust over the versioned Admin/Account HTTP APIs.
+- Slice 1 login may stay minimal HTML from Rust until Wave 4.
 
 ### First vertical slice
 
@@ -55,7 +70,7 @@ OIDC Authorization Code + PKCE, one realm, one public client:
 1. **Slice 1** — OIDC core above  
 2. **Wave 2** — groups, roles, password policy, brute-force, email verify/reset, refresh rotation, key rotation  
 3. **Wave 3** — external OIDC broker + realm-to-realm federation  
-4. **Wave 4** — MoonBit edge UI add-on + MCP  
+4. **Wave 4** — Elm + Melange edge UI add-on + MCP  
 
 Later: SAML, LDAP user federation, fine-grained authz, theme marketplace.
 
@@ -65,15 +80,16 @@ Later: SAML, LDAP user federation, fine-grained authz, theme marketplace.
 .
 ├── .pinto/                 # Scrum backlog (PBIs, sprints) — source of truth for work
 ├── crates/                 # Rust workspace
-│   ├── velumobex/          # binary: HTTP edge, wiring, bootstrap
-│   ├── velumobex-domain/   # pure domain types and rules
-│   ├── velumobex-store/    # store trait + sqlite / redis impls
-│   ├── velumobex-protocol/ # OIDC / OAuth endpoints and types
-│   ├── velumobex-crypto/   # hashing, JWT, keys (no custom crypto)
-│   ├── velumobex-admin/    # Admin REST API
-│   ├── velumobex-events/   # append-only domain event log
+│   ├── velumobex/              # binary: composition, router, bootstrap
+│   ├── velumobex-domain/       # types, invariants, event kinds
+│   ├── velumobex-store/        # UoW port + sqlite (redis later)
+│   ├── velumobex-crypto/       # pure crypto (no store)
+│   ├── velumobex-admin/        # Admin HTTP adapter
+│   ├── velumobex-protocol/     # OIDC HTTP adapter (realm-scoped)
 │   └── velumobex-observability/
-├── moonbit/                # optional UI + edge server (Wave 4+)
+├── web/                    # optional UI + edge (Wave 4+)
+│   ├── elm/                # Elm front-end (admin / account UI)
+│   └── melange/            # Melange edge, ports, non-critical server glue
 ├── openapi/                # Admin API specs (agents and humans)
 ├── docs/                   # ADRs, glossary, threat notes
 ├── LICENSE
@@ -81,8 +97,8 @@ Later: SAML, LDAP user federation, fine-grained authz, theme marketplace.
 ```
 
 Rust owns tokens, crypto, sessions, persistence, admin API, protocol endpoints.  
-MoonBit owns optional UI and non-critical edge code that talks to Rust over HTTP.  
-UI never mints tokens and never holds realm signing keys.
+Elm owns optional pure UI. Melange owns edge runtime and interop (ports) that Elm cannot cover.  
+Neither mints tokens or holds realm signing keys.
 
 ### Project management
 
@@ -97,32 +113,27 @@ pinto next
 
 ## Status
 
-Greenfield. Design is locked above; implementation is not checked in yet. If `crates/` is empty, you're at the start of Slice 1.
+Slice 1 foundation is in progress on the backlog branch: workspace, domain IDs, observability, SQLite store UoW. OIDC/admin/bootstrap still ahead. See `.pinto/` for the board.
 
-## Prerequisites (when code lands)
+## Prerequisites
 
-- Rust stable (edition and MSRV will be pinned in `rust-toolchain.toml`)
+- Rust stable (edition and MSRV pinned in `rust-toolchain.toml`)
 - SQLite (default durable backend for local dev)
 - Optional: Redis (durable NoSQL backend), [kevy](https://github.com/goliajp/kevy) (cache)
-- Optional later: MoonBit toolchain for `moonbit/`
+- Optional later (Wave 4): [Elm](https://elm-lang.org) + [Melange](https://melange.re/v7.0.1/) toolchains for `web/`
 - `pinto` for backlog work
 
-## Get running (target workflow)
-
-These are the commands the tree is aimed at. They will fail until Slice 1 is scaffolded — that's expected.
+## Get running
 
 ```bash
-# clone and enter
 git clone <repo-url> velumobex && cd velumobex
 
-# build
 cargo build --workspace
-
-# test
 cargo test --workspace
 
-# run (example)
-cargo run -p velumobex -- --config ./velumobex.toml
+# liveness only today
+cargo run -p velumobex
+# GET http://127.0.0.1:8080/healthz → ok
 ```
 
 ### Minimal config shape (planned)
@@ -147,7 +158,7 @@ Env overrides use the `VELUMOBEX_` prefix (12-factor). On empty store, the proce
 ### Smoke the IdP (planned)
 
 ```bash
-# discovery
+# discovery (realm-scoped once T-13 lands)
 curl -s http://localhost:8080/.well-known/openid-configuration | jq .
 
 # admin via CLI (HTTP client of Admin API)
@@ -158,7 +169,7 @@ OpenAPI under `openapi/` is the contract for humans, scripts, and agents. MCP wr
 
 ## Rules for contributors and agents
 
-1. **Security path stays in Rust.** No token minting, password checks, or key material in MoonBit or edge workers.  
+1. **Security path stays in Rust.** No token minting, password checks, or key material in Elm, Melange, or edge workers.  
 2. **Store goes through the trait.** Domain code does not talk SQL or Redis directly.  
 3. **Events are not optional.** State changes that matter emit domain events in the same unit of work when the backend allows.  
 4. **Admin API is the control plane.** CLI and future MCP call it. Same authz for agents and humans.  
@@ -167,7 +178,8 @@ OpenAPI under `openapi/` is the contract for humans, scripts, and agents. MCP wr
 7. **No script engines for claims in v1.** Declarative mappers only.  
 8. **Production-minded on auth.** Argon2id, no custom crypto, constant-time where it counts, tests for authz bypasses.  
 9. **Backlog in pinto.** Don't invent a parallel todo system in random markdown.  
-10. **Docs for decisions.** Non-obvious choices land in `docs/` as short ADRs.
+10. **Docs for decisions.** Non-obvious choices land in `docs/` as short ADRs.  
+11. **UI stack:** Elm for UI; Melange for edge/ports; never a second source of truth for identity.
 
 ## Docs map
 
