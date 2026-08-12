@@ -8,19 +8,21 @@ use std::path::Path;
 use std::sync::Arc;
 use velumobex::bootstrap::{ensure_bootstrapped, BootstrapOutcome};
 use velumobex::config::load_config;
+use velumobex_admin::AdminState;
 use velumobex_domain::time::{Clock, SystemClock};
 use velumobex_observability::{new_request_id, span_request, ObservabilityConfig};
 use velumobex_store::SqliteStore;
 
 /// Keeps workspace crate edges live under the dependency law.
 fn link_workspace_crates() {
-    assert!(velumobex_admin::domain_linked());
     assert!(velumobex_protocol::domain_linked());
 }
 
-/// Builds the application router.
-pub fn app() -> Router {
-    Router::new().route("/healthz", get(healthz))
+/// Builds the application router (health + admin).
+pub fn app(admin_state: AdminState) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .merge(velumobex_admin::router(admin_state))
 }
 
 async fn healthz() -> (StatusCode, &'static str) {
@@ -87,6 +89,11 @@ async fn main() {
         std::process::exit(1);
     }
 
+    let admin_state = AdminState {
+        store: Arc::new(store),
+        data_dir: config.data_dir.clone(),
+    };
+
     let addr = SocketAddr::from(([127, 0, 0, 1], 8080));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -95,7 +102,9 @@ async fn main() {
             std::process::exit(1);
         });
     tracing::info!(%addr, public_base_url = %config.public_base_url, "listening");
-    axum::serve(listener, app()).await.expect("server error");
+    axum::serve(listener, app(admin_state))
+        .await
+        .expect("server error");
 }
 
 #[cfg(test)]
@@ -104,11 +113,26 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
+    use std::time::{Duration, UNIX_EPOCH};
+    use tempfile::TempDir;
     use tower::ServiceExt;
+    use velumobex_domain::time::FakeClock;
+
+    fn test_admin_state(dir: &TempDir) -> AdminState {
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(FakeClock::new(
+            UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+        ));
+        let store = SqliteStore::open(dir.path().join("test.db"), clock).expect("open");
+        AdminState {
+            store: Arc::new(store),
+            data_dir: dir.path().to_path_buf(),
+        }
+    }
 
     #[tokio::test]
     async fn healthz_returns_ok() {
-        let response = app()
+        let dir = TempDir::new().expect("tempdir");
+        let response = app(test_admin_state(&dir))
             .oneshot(
                 Request::builder()
                     .uri("/healthz")
@@ -131,6 +155,8 @@ mod tests {
 
     #[tokio::test]
     async fn healthz_live_http_returns_ok() {
+        let dir = TempDir::new().expect("tempdir");
+        let admin_state = test_admin_state(&dir);
         let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
             .await
             .expect("bind ephemeral port");
@@ -138,7 +164,7 @@ mod tests {
 
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(async move {
-            axum::serve(listener, app())
+            axum::serve(listener, app(admin_state))
                 .with_graceful_shutdown(async {
                     let _ = shutdown_rx.await;
                 })

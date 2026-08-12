@@ -1649,7 +1649,17 @@ dependencies = [
 name = "velumobex-admin"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "http-body-util",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tower",
+ "velumobex-crypto",
  "velumobex-domain",
+ "velumobex-store",
 ]
 
 [[package]]
