@@ -23,7 +23,8 @@ async fn start_server() -> TestServer {
     let clock: Arc<dyn Clock + Send + Sync> = Arc::new(FakeClock::new(
         UNIX_EPOCH + Duration::from_secs(1_700_000_000),
     ));
-    let store = Arc::new(SqliteStore::open(dir.path().join("cli.db"), clock).expect("open"));
+    let store =
+        Arc::new(SqliteStore::open(dir.path().join("cli.db"), Arc::clone(&clock)).expect("open"));
     let fresh: FreshBootstrap = force_bootstrap(store.as_ref(), dir.path()).expect("bootstrap");
     let admin_state = AdminState {
         store: Arc::clone(&store),
@@ -31,7 +32,9 @@ async fn start_server() -> TestServer {
     };
     let protocol_state = ProtocolState {
         store,
+        clock,
         public_base_url: "http://127.0.0.1:0".to_owned(),
+        data_dir: dir.path().to_path_buf(),
     };
     let (addr, handle) = serve_ephemeral(admin_state, protocol_state)
         .await
@@ -413,14 +416,17 @@ async fn healthz_still_reachable_via_app_router() {
     let clock: Arc<dyn Clock + Send + Sync> = Arc::new(FakeClock::new(
         UNIX_EPOCH + Duration::from_secs(1_700_000_000),
     ));
-    let store = Arc::new(SqliteStore::open(dir.path().join("h.db"), clock).expect("open"));
+    let store =
+        Arc::new(SqliteStore::open(dir.path().join("h.db"), Arc::clone(&clock)).expect("open"));
     let admin = AdminState {
         store: Arc::clone(&store),
         data_dir: dir.path().to_path_buf(),
     };
     let protocol = ProtocolState {
         store,
+        clock,
         public_base_url: "http://127.0.0.1:8080".to_owned(),
+        data_dir: dir.path().to_path_buf(),
     };
     let response = app(admin, protocol)
         .oneshot(

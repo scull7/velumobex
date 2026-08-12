@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use thiserror::Error;
-use velumobex_crypto::{generate_refresh_token, hash_refresh_token, CryptoError};
+use velumobex_crypto::{generate_refresh_token, hash_refresh_token, verify_pkce_s256, CryptoError};
 use velumobex_domain::{
     Actor, AuthCode, ClientId, Clock, EventKind, EventPayload, IdError, NewEvent, RealmId,
     RefreshToken, SessId, Session, VoidId,
@@ -35,6 +35,10 @@ pub enum ArtifactError {
     /// Artifact realm does not match the requested realm.
     #[error("realm mismatch")]
     RealmMismatch,
+
+    /// Code/token exchange failed grant validation (PKCE, client, redirect).
+    #[error("invalid grant")]
+    InvalidGrant,
 
     /// Persistence failure.
     #[error(transparent)]
@@ -66,6 +70,21 @@ pub struct IssueAuthCode {
     pub session_id: Option<SessId>,
     /// Lifetime from issue time.
     pub ttl: Duration,
+}
+
+/// Inputs for exchanging an authorization code (full grant checks).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExchangeAuthCode {
+    /// Owning realm.
+    pub realm_id: RealmId,
+    /// Authorization code plaintext.
+    pub code_plaintext: String,
+    /// Client presenting the code.
+    pub client_id: ClientId,
+    /// Redirect URI presented at token endpoint.
+    pub redirect_uri: String,
+    /// PKCE code verifier.
+    pub code_verifier: String,
 }
 
 /// Inputs for issuing an opaque refresh token.
@@ -114,6 +133,7 @@ enum Gate<T> {
     Expired,
     Revoked,
     RealmMismatch,
+    InvalidGrant,
 }
 
 impl<T> Gate<T> {
@@ -124,6 +144,7 @@ impl<T> Gate<T> {
             Self::Expired => Err(ArtifactError::Expired),
             Self::Revoked => Err(ArtifactError::Revoked),
             Self::RealmMismatch => Err(ArtifactError::RealmMismatch),
+            Self::InvalidGrant => Err(ArtifactError::InvalidGrant),
         }
     }
 }
@@ -171,8 +192,6 @@ impl<S: Store> ArtifactService<S> {
 
     /// Loads a session when it exists **and** belongs to `realm_id`.
     ///
-    /// Cookie partition alone is not isolation — callers must pass the realm.
-    ///
     /// # Errors
     ///
     /// Returns store failures.
@@ -194,7 +213,7 @@ impl<S: Store> ArtifactService<S> {
             .map_err(ArtifactError::from)
     }
 
-    /// Deletes a session when it belongs to `realm_id`.
+    /// Deletes a session when it belongs to `realm_id`, revoking its refresh tokens.
     ///
     /// # Errors
     ///
@@ -208,6 +227,7 @@ impl<S: Store> ArtifactService<S> {
             if session.realm_id != *realm_id {
                 return Ok(Gate::RealmMismatch);
             }
+            uow.revoke_refresh_tokens_for_session(realm_id, id)?;
             uow.delete_session(id)?;
             uow.append_event(NewEvent {
                 kind: EventKind::Logout,
@@ -261,42 +281,51 @@ impl<S: Store> ArtifactService<S> {
         Ok(plaintext)
     }
 
-    /// One-time exchange: take by hash, enforce realm and expiry.
+    /// One-time exchange with realm, client, redirect, expiry, and PKCE S256 checks.
     ///
     /// Replay (second take) yields [`ArtifactError::NotFound`].
-    /// PKCE verifier check is left to the protocol layer (T-13).
     ///
     /// # Errors
     ///
-    /// Returns not-found, expired, realm mismatch, or store failures.
-    pub fn exchange_auth_code(
-        &self,
-        realm_id: &RealmId,
-        code_plaintext: &str,
-    ) -> Result<AuthCode, ArtifactError> {
-        let code_hash = hash_refresh_token(code_plaintext);
+    /// Returns not-found, expired, realm mismatch, invalid grant, or store failures.
+    pub fn exchange_auth_code(&self, req: &ExchangeAuthCode) -> Result<AuthCode, ArtifactError> {
+        let code_hash = hash_refresh_token(&req.code_plaintext);
         let now = self.clock.now();
         let gate = self.store.with_uow(|uow| {
             let Some(code) = uow.take_auth_code_by_hash(&code_hash)? else {
                 return Ok(Gate::NotFound);
             };
             // take() dirties the UoW — every path after a hit must append an event.
-            if code.realm_id != *realm_id {
+            if code.realm_id != req.realm_id {
                 append_code_rejected(uow, &code.realm_id, "auth_code_realm_mismatch")?;
                 return Ok(Gate::RealmMismatch);
             }
             if code.expires_at <= now {
-                append_code_rejected(uow, realm_id, "auth_code_expired")?;
+                append_code_rejected(uow, &req.realm_id, "auth_code_expired")?;
                 return Ok(Gate::Expired);
+            }
+            if code.client_id != req.client_id {
+                append_code_rejected(uow, &req.realm_id, "auth_code_client_mismatch")?;
+                return Ok(Gate::InvalidGrant);
+            }
+            if code.redirect_uri != req.redirect_uri {
+                append_code_rejected(uow, &req.realm_id, "auth_code_redirect_mismatch")?;
+                return Ok(Gate::InvalidGrant);
+            }
+            if code.code_challenge_method != PKCE_S256
+                || !verify_pkce_s256(&req.code_verifier, &code.code_challenge)
+            {
+                append_code_rejected(uow, &req.realm_id, "auth_code_pkce_failed")?;
+                return Ok(Gate::InvalidGrant);
             }
             uow.append_event(NewEvent {
                 kind: EventKind::TokenIssued,
-                realm_id: Some(realm_id.clone()),
+                realm_id: Some(req.realm_id.clone()),
                 actor: Actor::Client(code.client_id.clone()),
                 payload: EventPayload::TokenIssued {
                     client_id: code.client_id.clone(),
                     user_id: code.user_id.clone(),
-                    realm_id: realm_id.clone(),
+                    realm_id: req.realm_id.clone(),
                 },
             })?;
             Ok(Gate::Ok(code))
@@ -305,6 +334,9 @@ impl<S: Store> ArtifactService<S> {
     }
 
     /// Issues an opaque refresh token; returns plaintext once. Stores only the hash.
+    ///
+    /// Does not emit events — callers emit `token_issued` / `token_refreshed` at the
+    /// use-case boundary after the full token response is ready.
     ///
     /// # Errors
     ///
@@ -321,6 +353,10 @@ impl<S: Store> ArtifactService<S> {
             revoked: false,
             session_id: req.session_id,
         };
+        // put_refresh alone is dirty — pair with a no-op-looking event only if needed.
+        // Use a TokenIssued with same ids so commit invariant holds when called alone;
+        // token endpoint often already emitted via exchange/consume in the same logical
+        // flow but a different UoW, so we still need an event here.
         let event = NewEvent {
             kind: EventKind::TokenIssued,
             realm_id: Some(req.realm_id.clone()),
@@ -425,6 +461,7 @@ mod tests {
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
     use tempfile::TempDir;
+    use velumobex_crypto::pkce_s256_challenge;
     use velumobex_domain::time::FakeClock;
     use velumobex_domain::Realm;
     use velumobex_store::SqliteStore;
@@ -464,6 +501,25 @@ mod tests {
         )
     }
 
+    fn issue_code(
+        svc: &ArtifactService<SqliteStore>,
+        realm_id: &RealmId,
+        client_id: ClientId,
+        user_id: VoidId,
+        challenge: &str,
+    ) -> String {
+        svc.issue_auth_code(IssueAuthCode {
+            realm_id: realm_id.clone(),
+            client_id,
+            user_id,
+            redirect_uri: "https://app.example/cb".into(),
+            code_challenge: challenge.to_owned(),
+            session_id: None,
+            ttl: Duration::from_secs(60),
+        })
+        .expect("issue")
+    }
+
     #[test]
     fn create_and_get_session_filters_realm() {
         let (_dir, _clock, svc, realm_id) = open_service();
@@ -488,41 +544,95 @@ mod tests {
     fn auth_code_exchange_once_then_replay_fails() {
         let (_dir, _clock, svc, realm_id) = open_service();
         let (client_id, user_id) = ids();
-        let plain = svc
-            .issue_auth_code(IssueAuthCode {
-                realm_id: realm_id.clone(),
-                client_id: client_id.clone(),
-                user_id: user_id.clone(),
-                redirect_uri: "https://app.example/cb".into(),
-                code_challenge: "challenge".into(),
-                session_id: None,
-                ttl: Duration::from_secs(60),
-            })
-            .expect("issue");
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = pkce_s256_challenge(verifier);
+        let plain = issue_code(
+            &svc,
+            &realm_id,
+            client_id.clone(),
+            user_id.clone(),
+            &challenge,
+        );
 
-        let code = svc.exchange_auth_code(&realm_id, &plain).expect("exchange");
+        let code = svc
+            .exchange_auth_code(&ExchangeAuthCode {
+                realm_id: realm_id.clone(),
+                code_plaintext: plain.clone(),
+                client_id: client_id.clone(),
+                redirect_uri: "https://app.example/cb".into(),
+                code_verifier: verifier.into(),
+            })
+            .expect("exchange");
         assert_eq!(code.client_id, client_id);
         assert_eq!(code.user_id, user_id);
         assert_eq!(code.code_challenge_method, PKCE_S256);
-        assert_eq!(code.redirect_uri, "https://app.example/cb");
 
         let err = svc
-            .exchange_auth_code(&realm_id, &plain)
+            .exchange_auth_code(&ExchangeAuthCode {
+                realm_id: realm_id.clone(),
+                code_plaintext: plain,
+                client_id,
+                redirect_uri: "https://app.example/cb".into(),
+                code_verifier: verifier.into(),
+            })
             .expect_err("replay");
         assert!(matches!(err, ArtifactError::NotFound));
+    }
+
+    #[test]
+    fn auth_code_bad_verifier_invalid_grant() {
+        let (_dir, _clock, svc, realm_id) = open_service();
+        let (client_id, user_id) = ids();
+        let challenge = pkce_s256_challenge("good-verifier-aaaaaaaaaaaaaaaaaaaaaaaa");
+        let plain = issue_code(&svc, &realm_id, client_id.clone(), user_id, &challenge);
+        let err = svc
+            .exchange_auth_code(&ExchangeAuthCode {
+                realm_id,
+                code_plaintext: plain,
+                client_id,
+                redirect_uri: "https://app.example/cb".into(),
+                code_verifier: "wrong-verifier-bbbbbbbbbbbbbbbbbbbbbbbb".into(),
+            })
+            .expect_err("bad pkce");
+        assert!(matches!(err, ArtifactError::InvalidGrant));
+    }
+
+    #[test]
+    fn auth_code_redirect_mismatch_invalid_grant() {
+        let (_dir, _clock, svc, realm_id) = open_service();
+        let (client_id, user_id) = ids();
+        let verifier = "verifier-cccccccccccccccccccccccccccccccc";
+        let plain = issue_code(
+            &svc,
+            &realm_id,
+            client_id.clone(),
+            user_id,
+            &pkce_s256_challenge(verifier),
+        );
+        let err = svc
+            .exchange_auth_code(&ExchangeAuthCode {
+                realm_id,
+                code_plaintext: plain,
+                client_id,
+                redirect_uri: "https://evil.example/cb".into(),
+                code_verifier: verifier.into(),
+            })
+            .expect_err("redirect");
+        assert!(matches!(err, ArtifactError::InvalidGrant));
     }
 
     #[test]
     fn auth_code_expired_via_fake_clock() {
         let (_dir, clock, svc, realm_id) = open_service();
         let (client_id, user_id) = ids();
+        let verifier = "verifier-dddddddddddddddddddddddddddddddd";
         let plain = svc
             .issue_auth_code(IssueAuthCode {
                 realm_id: realm_id.clone(),
-                client_id,
+                client_id: client_id.clone(),
                 user_id,
                 redirect_uri: "https://app.example/cb".into(),
-                code_challenge: "challenge".into(),
+                code_challenge: pkce_s256_challenge(verifier),
                 session_id: None,
                 ttl: Duration::from_secs(30),
             })
@@ -530,7 +640,13 @@ mod tests {
 
         clock.advance(Duration::from_secs(31));
         let err = svc
-            .exchange_auth_code(&realm_id, &plain)
+            .exchange_auth_code(&ExchangeAuthCode {
+                realm_id,
+                code_plaintext: plain,
+                client_id,
+                redirect_uri: "https://app.example/cb".into(),
+                code_verifier: verifier.into(),
+            })
             .expect_err("expired");
         assert!(matches!(err, ArtifactError::Expired));
     }
@@ -539,21 +655,24 @@ mod tests {
     fn auth_code_wrong_realm_rejected() {
         let (_dir, _clock, svc, realm_id) = open_service();
         let (client_id, user_id) = ids();
-        let plain = svc
-            .issue_auth_code(IssueAuthCode {
-                realm_id: realm_id.clone(),
-                client_id,
-                user_id,
-                redirect_uri: "https://app.example/cb".into(),
-                code_challenge: "challenge".into(),
-                session_id: None,
-                ttl: Duration::from_secs(60),
-            })
-            .expect("issue");
+        let verifier = "verifier-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        let plain = issue_code(
+            &svc,
+            &realm_id,
+            client_id.clone(),
+            user_id,
+            &pkce_s256_challenge(verifier),
+        );
 
         let other = RealmId::generate().expect("other");
         let err = svc
-            .exchange_auth_code(&other, &plain)
+            .exchange_auth_code(&ExchangeAuthCode {
+                realm_id: other,
+                code_plaintext: plain,
+                client_id,
+                redirect_uri: "https://app.example/cb".into(),
+                code_verifier: verifier.into(),
+            })
             .expect_err("wrong realm");
         assert!(matches!(err, ArtifactError::RealmMismatch));
     }

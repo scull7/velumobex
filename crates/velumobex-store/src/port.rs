@@ -227,6 +227,17 @@ pub trait UnitOfWork {
     /// Returns backend errors.
     fn revoke_refresh_token_by_hash(&mut self, token_hash: &str) -> Result<(), StoreError>;
 
+    /// Marks all refresh tokens for `realm_id` + `session_id` revoked (no-op if none).
+    ///
+    /// # Errors
+    ///
+    /// Returns backend errors.
+    fn revoke_refresh_tokens_for_session(
+        &mut self,
+        realm_id: &RealmId,
+        session_id: &SessId,
+    ) -> Result<(), StoreError>;
+
     // --- signing keys ---
 
     /// Inserts or replaces a signing key record and marks it active for its realm.

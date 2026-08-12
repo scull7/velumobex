@@ -1,7 +1,6 @@
 //! Velumobex composition root: config, bootstrap, HTTP app, and admin CLI client.
 
 pub mod app;
-pub mod auth_artifacts;
 pub mod bootstrap;
 pub mod cli;
 pub mod config;
@@ -10,7 +9,6 @@ pub use app::{
     app, open_store, prepare_admin_state, prepare_app_state, run_bootstrap_step, serve,
     serve_ephemeral, ServeError,
 };
-pub use auth_artifacts::{ArtifactError, ArtifactService, IssueAuthCode, IssueRefresh, PKCE_S256};
 pub use bootstrap::{
     ensure_bootstrapped, force_bootstrap, verify_bootstrap_bearer, BootstrapError,
     BootstrapOutcome, FreshBootstrap, BOOTSTRAP_BEARER_HANDLE, OPS_REALM_NAME,
@@ -20,3 +18,6 @@ pub use cli::{
     CommandSuccess, Whoami, DEFAULT_BASE_URL,
 };
 pub use config::{load_config, Config, ConfigError, LogConfig, StoreBackend, StoreConfig};
+pub use velumobex_protocol::{
+    ArtifactError, ArtifactService, ExchangeAuthCode, IssueAuthCode, IssueRefresh, PKCE_S256,
+};

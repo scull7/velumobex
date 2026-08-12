@@ -555,6 +555,20 @@ impl UnitOfWork for SqliteUnitOfWork<'_> {
         Ok(())
     }
 
+    fn revoke_refresh_tokens_for_session(
+        &mut self,
+        realm_id: &RealmId,
+        session_id: &SessId,
+    ) -> Result<(), StoreError> {
+        self.mark_dirty();
+        self.tx.execute(
+            "UPDATE refresh_tokens SET revoked = 1
+             WHERE realm_id = ?1 AND session_id = ?2 AND revoked = 0",
+            params![realm_id.as_str(), session_id.as_str()],
+        )?;
+        Ok(())
+    }
+
     fn put_signing_key(&mut self, record: SigningKeyRecord) -> Result<(), StoreError> {
         self.mark_dirty();
         self.tx.execute(

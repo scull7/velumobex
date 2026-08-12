@@ -61,12 +61,16 @@ async fn healthz() -> (StatusCode, &'static str) {
 /// # Errors
 ///
 /// Returns [`ServeError::Setup`] when directories or the store cannot be opened.
-pub fn open_store(sqlite_path: &Path) -> Result<SqliteStore, ServeError> {
+pub fn open_store(
+    sqlite_path: &Path,
+) -> Result<(SqliteStore, Arc<dyn Clock + Send + Sync>), ServeError> {
     if let Some(parent) = sqlite_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| ServeError::Setup(e.to_string()))?;
     }
     let clock: Arc<dyn Clock + Send + Sync> = Arc::new(SystemClock);
-    SqliteStore::open(sqlite_path, clock).map_err(|e| ServeError::Setup(e.to_string()))
+    let store = SqliteStore::open(sqlite_path, Arc::clone(&clock))
+        .map_err(|e| ServeError::Setup(e.to_string()))?;
+    Ok((store, clock))
 }
 
 /// Runs empty-store bootstrap when needed; prints the one-time bearer on first start.
@@ -99,7 +103,7 @@ pub fn run_bootstrap_step(store: &SqliteStore, data_dir: &Path) -> Result<(), Se
 ///
 /// Propagates store open and bootstrap failures.
 pub fn prepare_app_state(config: &Config) -> Result<(AdminState, ProtocolState), ServeError> {
-    let store = open_store(&config.store.sqlite_path)?;
+    let (store, clock) = open_store(&config.store.sqlite_path)?;
     run_bootstrap_step(&store, &config.data_dir)?;
     let store = Arc::new(store);
     let admin_state = AdminState {
@@ -108,7 +112,9 @@ pub fn prepare_app_state(config: &Config) -> Result<(AdminState, ProtocolState),
     };
     let protocol_state = ProtocolState {
         store,
+        clock,
         public_base_url: config.public_base_url.clone(),
+        data_dir: config.data_dir.clone(),
     };
     Ok((admin_state, protocol_state))
 }

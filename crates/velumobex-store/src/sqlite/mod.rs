@@ -81,6 +81,15 @@ impl Store for SqliteStore {
     }
 }
 
+impl Store for Arc<SqliteStore> {
+    fn with_uow<T, F>(&self, f: F) -> Result<T, StoreError>
+    where
+        F: FnOnce(&mut dyn UnitOfWork) -> Result<T, StoreError>,
+    {
+        (**self).with_uow(f)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,6 +366,100 @@ mod tests {
                     .get_refresh_token_by_hash("refresh-hash")?
                     .expect("token");
                 assert!(loaded.revoked);
+                Ok(())
+            })
+            .expect("check");
+    }
+
+    #[test]
+    fn refresh_tokens_revoke_for_session() {
+        let (fake, clock_arc) = fixed_clock();
+        let (_dir, store) = open_temp(clock_arc);
+        let realm = sample_realm();
+        let other_realm = Realm {
+            id: RealmId::generate().expect("other realm"),
+            name: "other".into(),
+        };
+        let user_id = VoidId::generate().expect("user");
+        let client_id = ClientId::generate().expect("client");
+        let session_id = SessId::generate().expect("sess");
+        let other_session = SessId::generate().expect("other sess");
+        let expires_at = fake.now() + Duration::from_secs(3600);
+
+        let bound = RefreshToken {
+            realm_id: realm.id.clone(),
+            client_id: client_id.clone(),
+            user_id: user_id.clone(),
+            token_hash: "bound-hash".into(),
+            expires_at,
+            revoked: false,
+            session_id: Some(session_id.clone()),
+        };
+        let other_sess_token = RefreshToken {
+            realm_id: realm.id.clone(),
+            client_id: client_id.clone(),
+            user_id: user_id.clone(),
+            token_hash: "other-sess-hash".into(),
+            expires_at,
+            revoked: false,
+            session_id: Some(other_session),
+        };
+        let other_realm_token = RefreshToken {
+            realm_id: other_realm.id.clone(),
+            client_id: client_id.clone(),
+            user_id: user_id.clone(),
+            token_hash: "other-realm-hash".into(),
+            expires_at,
+            revoked: false,
+            session_id: Some(session_id.clone()),
+        };
+
+        store
+            .with_uow(|uow| {
+                uow.put_realm(realm.clone())?;
+                uow.put_realm(other_realm.clone())?;
+                uow.put_refresh_token(bound)?;
+                uow.put_refresh_token(other_sess_token)?;
+                uow.put_refresh_token(other_realm_token)?;
+                uow.append_event(realm_created(&realm))?;
+                Ok(())
+            })
+            .expect("put");
+
+        store
+            .with_uow(|uow| {
+                uow.revoke_refresh_tokens_for_session(&realm.id, &session_id)?;
+                uow.append_event(NewEvent {
+                    kind: EventKind::RefreshRevoked,
+                    realm_id: Some(realm.id.clone()),
+                    actor: Actor::User(user_id.clone()),
+                    payload: EventPayload::RefreshRevoked {
+                        client_id: client_id.clone(),
+                        user_id: user_id.clone(),
+                        realm_id: realm.id.clone(),
+                    },
+                })?;
+                Ok(())
+            })
+            .expect("revoke session");
+
+        store
+            .with_uow(|uow| {
+                assert!(
+                    uow.get_refresh_token_by_hash("bound-hash")?
+                        .expect("bound")
+                        .revoked
+                );
+                assert!(
+                    !uow.get_refresh_token_by_hash("other-sess-hash")?
+                        .expect("other sess")
+                        .revoked
+                );
+                assert!(
+                    !uow.get_refresh_token_by_hash("other-realm-hash")?
+                        .expect("other realm")
+                        .revoked
+                );
                 Ok(())
             })
             .expect("check");
