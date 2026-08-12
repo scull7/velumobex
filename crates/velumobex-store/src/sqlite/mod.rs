@@ -458,7 +458,10 @@ mod tests {
 
         store
             .with_uow(|uow| {
-                assert_eq!(uow.get_user(&user.id)?.expect("user").username.as_deref(), Some("alice"));
+                assert_eq!(
+                    uow.get_user(&user.id)?.expect("user").username.as_deref(),
+                    Some("alice")
+                );
                 assert_eq!(uow.get_client(&client.id)?.expect("client"), client);
                 assert_eq!(uow.get_session(&session.id)?.expect("sess"), session);
                 let sk = uow.get_active_signing_key(&realm.id)?.expect("key");
