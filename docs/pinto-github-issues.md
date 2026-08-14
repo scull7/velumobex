@@ -15,4 +15,8 @@ Outstanding PBIs linked to GitHub. **Status of work stays in pinto** (`pinto boa
 | `T-14` | [#12](https://github.com/scull7/velumobex/issues/12) | Slice 1 integration test and local smoke path |
 | `T-15` | [#13](https://github.com/scull7/velumobex/issues/13) | Redis durable store backend |
 | `T-16` | [#14](https://github.com/scull7/velumobex/issues/14) | Post-Slice 1 design stress-test (grill retrospective) |
-| `T-17` | [#15](https://github.com/scull7/velumobex/issues/15) | Wave 4: Elm UI + Melange edge add-on |
+| `T-17` | [#15](https://github.com/scull7/velumobex/issues/15) | Wave 4: Elm UI + Melange edge add-on (epic; not AXEL) |
+| `T-18` | [#18](https://github.com/scull7/velumobex/issues/18) | Close orphan signing-seed window on persist failure |
+| `T-19` | [#19](https://github.com/scull7/velumobex/issues/19) | Log logout persist failures for operators |
+| `T-20` | [#17](https://github.com/scull7/velumobex/issues/17) | Document access-token lifetime and clock-skew policy |
+| `T-21` | [#20](https://github.com/scull7/velumobex/issues/20) | Ship browser Elm admin to create realm, user, client |
