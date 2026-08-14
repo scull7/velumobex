@@ -1,0 +1,395 @@
+openapi: 3.0.3
+info:
+  title: Velumobex Admin API
+  version: "1.0.0"
+  description: |
+    Slice 1 admin control plane: create/get realms, users (with initial password),
+    and public OAuth clients. Authenticated solely via the one-time bootstrap admin bearer.
+servers:
+  - url: /
+security:
+  - bootstrapBearer: []
+paths:
+  /admin/v1/realms:
+    get:
+      operationId: listRealms
+      summary: List realms
+      tags: [realms]
+      responses:
+        "200":
+          description: Realms (name ascending)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Realm"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      operationId: createRealm
+      summary: Create a realm
+      description: |
+        Creates a realm and provisions a per-realm Ed25519 signing key (seed under
+        `data_dir/keys`, public JWK + kid in the store). Emits `realm_created`.
+      tags: [realms]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRealmRequest"
+      responses:
+        "201":
+          description: Realm created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Realm"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /admin/v1/realms/{realm_id}:
+    get:
+      operationId: getRealm
+      summary: Get a realm by id
+      tags: [realms]
+      parameters:
+        - $ref: "#/components/parameters/RealmId"
+      responses:
+        "200":
+          description: Realm
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Realm"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /admin/v1/realms/{realm_id}/users:
+    get:
+      operationId: listUsers
+      summary: List users in a realm
+      tags: [users]
+      parameters:
+        - $ref: "#/components/parameters/RealmId"
+      responses:
+        "200":
+          description: Users (id ascending; no password)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      operationId: createUser
+      summary: Create a user with initial password
+      description: |
+        Password is hashed (Argon2id) at rest and never returned. Emits `user_created`.
+      tags: [users]
+      parameters:
+        - $ref: "#/components/parameters/RealmId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: User created (no password field)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /admin/v1/realms/{realm_id}/users/{user_id}:
+    get:
+      operationId: getUser
+      summary: Get a user by id within a realm
+      description: Cross-realm access returns 404 (IDOR-safe).
+      tags: [users]
+      parameters:
+        - $ref: "#/components/parameters/RealmId"
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: User (no password)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /admin/v1/realms/{realm_id}/clients:
+    get:
+      operationId: listClients
+      summary: List clients in a realm
+      tags: [clients]
+      parameters:
+        - $ref: "#/components/parameters/RealmId"
+      responses:
+        "200":
+          description: Clients (id ascending)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Client"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      operationId: createClient
+      summary: Create a public OAuth client
+      description: |
+        Public clients only (no client secret). `redirect_uris` required and non-empty.
+        Emits `client_created`.
+      tags: [clients]
+      parameters:
+        - $ref: "#/components/parameters/RealmId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateClientRequest"
+      responses:
+        "201":
+          description: Public client created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Client"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /admin/v1/realms/{realm_id}/clients/{client_id}:
+    get:
+      operationId: getClient
+      summary: Get a client by id within a realm
+      description: Cross-realm access returns 404 (IDOR-safe).
+      tags: [clients]
+      parameters:
+        - $ref: "#/components/parameters/RealmId"
+        - $ref: "#/components/parameters/ClientId"
+      responses:
+        "200":
+          description: Client
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Client"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+components:
+  securitySchemes:
+    bootstrapBearer:
+      type: http
+      scheme: bearer
+      description: One-time bootstrap admin bearer printed at empty-store bootstrap.
+
+  parameters:
+    RealmId:
+      name: realm_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^realm_'
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^void_'
+    ClientId:
+      name: client_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^client_'
+
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Stable machine code (snake_case)
+          enum:
+            - unauthorized
+            - bad_request
+            - not_found
+            - conflict
+            - internal
+        message:
+          type: string
+          description: Human-readable detail
+
+    CreateRealmRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          example: app
+
+    Realm:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          example: realm_…
+        name:
+          type: string
+          example: app
+
+    CreateUserRequest:
+      type: object
+      required: [password]
+      properties:
+        username:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        password:
+          type: string
+          minLength: 1
+          format: password
+
+    User:
+      type: object
+      required: [id, realm_id, disabled]
+      properties:
+        id:
+          type: string
+          example: void_…
+        realm_id:
+          type: string
+        username:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        disabled:
+          type: boolean
+
+    CreateClientRequest:
+      type: object
+      required: [redirect_uris]
+      properties:
+        redirect_uris:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uri
+          example:
+            - https://app.example/cb
+
+    Client:
+      type: object
+      required: [id, realm_id, redirect_uris, public]
+      properties:
+        id:
+          type: string
+          example: client_…
+        realm_id:
+          type: string
+        redirect_uris:
+          type: array
+          items:
+            type: string
+        public:
+          type: boolean
+          enum: [true]
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing or invalid bootstrap bearer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Resource not found (also used for cross-realm IDOR denial)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Duplicate resource
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Internal:
+      description: Internal error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"

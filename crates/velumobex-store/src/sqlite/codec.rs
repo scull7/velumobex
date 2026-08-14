@@ -2,9 +2,7 @@
 //! Domain stays serde-free; only the SQLite adapter serializes.
 
 use crate::error::StoreError;
-use velumobex_domain::{
-    Actor, ClientId, EventKind, EventPayload, RealmId, SessId, VoidId,
-};
+use velumobex_domain::{Actor, ClientId, EventKind, EventPayload, RealmId, SessId, VoidId};
 
 pub(crate) fn encode_string_list(items: &[String]) -> String {
     let mut out = String::from("[");
@@ -56,7 +54,10 @@ pub(crate) fn encode_payload(payload: &EventPayload) -> String {
             )
         }
         EventPayload::RealmCreated { realm_id, name } => {
-            let mut out = format!(r#"{{"t":"realm_created","realm_id":"{}","name":""#, realm_id.as_str());
+            let mut out = format!(
+                r#"{{"t":"realm_created","realm_id":"{}","name":""#,
+                realm_id.as_str()
+            );
             push_escaped(&mut out, name);
             out.push_str("\"}");
             out
@@ -242,22 +243,17 @@ pub(crate) fn encode_actor(actor: &Actor) -> (&'static str, Option<&str>) {
     }
 }
 
-pub(crate) fn decode_actor(
-    actor_type: &str,
-    actor_id: Option<&str>,
-) -> Result<Actor, StoreError> {
+pub(crate) fn decode_actor(actor_type: &str, actor_id: Option<&str>) -> Result<Actor, StoreError> {
     match actor_type {
         "system" => Ok(Actor::System),
         "user" => {
-            let raw = actor_id.ok_or_else(|| {
-                StoreError::InvalidData("user actor missing actor_id".into())
-            })?;
+            let raw = actor_id
+                .ok_or_else(|| StoreError::InvalidData("user actor missing actor_id".into()))?;
             Ok(Actor::User(raw.parse()?))
         }
         "client" => {
-            let raw = actor_id.ok_or_else(|| {
-                StoreError::InvalidData("client actor missing actor_id".into())
-            })?;
+            let raw = actor_id
+                .ok_or_else(|| StoreError::InvalidData("client actor missing actor_id".into()))?;
             Ok(Actor::Client(raw.parse()?))
         }
         other => Err(StoreError::InvalidData(format!(
@@ -266,7 +262,10 @@ pub(crate) fn decode_actor(
     }
 }
 
-pub(crate) fn ensure_kind_matches(kind: EventKind, payload: &EventPayload) -> Result<(), StoreError> {
+pub(crate) fn ensure_kind_matches(
+    kind: EventKind,
+    payload: &EventPayload,
+) -> Result<(), StoreError> {
     if kind == payload.kind() {
         Ok(())
     } else {
@@ -344,9 +343,7 @@ fn parse_json_string(input: &str) -> Result<(String, &str), StoreError> {
             c => out.push(c),
         }
     }
-    Err(StoreError::InvalidData(
-        "unterminated JSON string".into(),
-    ))
+    Err(StoreError::InvalidData("unterminated JSON string".into()))
 }
 
 fn required_string_field(raw: &str, key: &str) -> Result<String, StoreError> {
@@ -402,10 +399,7 @@ mod tests {
 
     #[test]
     fn string_list_round_trip() {
-        let items = vec![
-            "https://a.example/cb".into(),
-            r#"quote"slash\n"#.into(),
-        ];
+        let items = vec!["https://a.example/cb".into(), r#"quote"slash\n"#.into()];
         let encoded = encode_string_list(&items);
         let decoded = decode_string_list(&encoded).expect("decode");
         assert_eq!(decoded, items);

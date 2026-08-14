@@ -183,9 +183,9 @@ Later: SAML, LDAP user federation, fine-grained authz, theme marketplace.
 │   ├── velumobex/               # bin: composition, router, bootstrap
 │   ├── velumobex-domain/        # types, IDs, event kinds, Clock
 │   ├── velumobex-store/         # UoW port + SQLite (Redis later)
-│   ├── velumobex-crypto/        # pure crypto (stub → T-8)
-│   ├── velumobex-admin/         # Admin HTTP adapter (stub → T-9)
-│   ├── velumobex-protocol/      # OIDC HTTP adapter (stub → T-13)
+│   ├── velumobex-crypto/        # pure crypto (Argon2id, Ed25519 JWT/JWKS)
+│   ├── velumobex-admin/         # Admin HTTP adapter
+│   ├── velumobex-protocol/      # OIDC HTTP adapter (realm-scoped)
 │   └── velumobex-observability/ # tracing + counters
 ├── web/                         # Wave 4+ (not scaffolded yet)
 │   ├── elm/
@@ -217,9 +217,11 @@ Planning consensus uses **AVRIL** (Architect → PO → QA → CTO). Execution u
 | Domain IDs + entities | **Done** (T-3) |
 | Observability foundation | **Done** (T-6) |
 | SQLite store UoW + events | **Done** (T-4) |
-| Config + bootstrap | **Next** (T-7) |
-| Crypto | **Next** (T-8) |
-| Admin / sessions / login / OIDC / dogfood IT | Backlog (T-9…T-14) |
+| Config + bootstrap | **Done** (T-7) |
+| Crypto | **Done** (T-8) |
+| Admin API + CLI | **Done** (T-9 / T-10) |
+| Sessions / login / OIDC | **Done** (T-11…T-13) |
+| Slice 1 dogfood IT | **Done** (T-14) |
 | Post-slice design grill | T-16 (after T-14) |
 | Elm + Melange UI | T-17 (Wave 4) |
 
@@ -238,39 +240,75 @@ Authoritative board: `pinto board`.
 git clone <repo-url> velumobex && cd velumobex
 
 cargo build --workspace
+
+# CI / local verification (canonical)
 cargo test --workspace
 
-# liveness only today
-cargo run -p velumobex
+# start the IdP (defaults: http://127.0.0.1:8080, ./data/velumobex.db)
+cargo run -p velumobex -- serve
+# first start prints once: BOOTSTRAP_BEARER=<secret>  — save it; it is not shown again
+
 curl -s http://127.0.0.1:8080/healthz   # → ok
 ```
 
-### Config shape (planned — T-7)
+Binary is both server and Admin CLI client:
+
+```bash
+export VELUMOBEX_ADMIN_BEARER='<paste BOOTSTRAP_BEARER>'
+# optional: cargo run -p velumobex -- admin login --bearer "$VELUMOBEX_ADMIN_BEARER"
+
+cargo run -p velumobex -- admin whoami --json
+cargo run -p velumobex -- admin realm create --name app --json
+# → {"id":"realm_…","name":"app"}
+```
+
+### Config
+
+Optional TOML (`--config path` or `VELUMOBEX_CONFIG`):
 
 ```toml
-public_base_url = "http://localhost:8080"
+public_base_url = "http://127.0.0.1:8080"
+data_dir = "./data"
 
 [store]
-backend = "sqlite"          # or "redis" later
+backend = "sqlite"
 sqlite_path = "./data/velumobex.db"
-
-[cache]
-backend = "none"            # kevy | redis | none
 
 [log]
 level = "info"
 ```
 
-Env overrides: `VELUMOBEX_*`. Empty store bootstraps **`ops`** once and prints one-time admin bearer material.
+Env overrides: `VELUMOBEX_PUBLIC_BASE_URL`, `VELUMOBEX_DATA_DIR`, `VELUMOBEX_SQLITE_PATH`, `VELUMOBEX_LOG_LEVEL`, `VELUMOBEX_BASE_URL` (CLI), `VELUMOBEX_ADMIN_BEARER`. Empty store bootstraps **`ops`** once and prints one-time admin bearer material to stdout.
 
-### Smoke (planned — after T-13/T-14)
+### OIDC discovery (realm-scoped)
+
+Every OIDC surface is under `/{realm_id}/…`. Issuer is `{public_base_url}/{realm_id}`.
 
 ```bash
-# realm-scoped discovery (exact path locked in T-13)
-curl -s "http://localhost:8080/<realm>/.well-known/openid-configuration" | jq .
+REALM_ID=realm_…   # from admin realm create
 
-velumobex admin whoami --json
+curl -s "http://127.0.0.1:8080/${REALM_ID}/.well-known/openid-configuration" | jq .
+curl -s "http://127.0.0.1:8080/${REALM_ID}/jwks.json" | jq .
 ```
+
+### Smoke (admin + discovery)
+
+```bash
+# after serve + BOOTSTRAP_BEARER
+export VELUMOBEX_ADMIN_BEARER='…'
+
+cargo run -p velumobex -- admin whoami --json
+cargo run -p velumobex -- admin realm create --name app --json
+REALM_ID=$(cargo run -p velumobex -- admin realm list --json | jq -r '.[] | select(.name=="app") | .id')
+
+cargo run -p velumobex -- admin user create --realm "$REALM_ID" --username alice --password 's3cret-password' --json
+cargo run -p velumobex -- admin client create --realm "$REALM_ID" --redirect-uri 'https://app.example/cb' --json
+
+curl -s "http://127.0.0.1:8080/${REALM_ID}/.well-known/openid-configuration" | jq .issuer,.authorization_endpoint,.token_endpoint
+# login UI: GET http://127.0.0.1:8080/${REALM_ID}/login
+```
+
+Automated exit gate: `crates/velumobex/tests/slice1_dogfood.rs` (`cargo test -p velumobex --test slice1_dogfood`).
 
 ## Rules for contributors and agents
 
@@ -294,6 +332,7 @@ velumobex admin whoami --json
 | [docs/adr/](./docs/adr/) | Architecture decisions |
 | `openapi/` | Admin API contract (as it ships) |
 | `.pinto/` | What to build next |
+| [docs/pinto-github-issues.md](./docs/pinto-github-issues.md) | Pinto ↔ GitHub issue map |
 | this README | Orientation and runbook |
 
 ## License

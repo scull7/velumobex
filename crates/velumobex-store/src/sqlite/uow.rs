@@ -28,6 +28,52 @@ impl SqliteUnitOfWork<'_> {
     fn mark_dirty(&mut self) {
         self.dirty = true;
     }
+
+    fn map_user_row(
+        id_s: String,
+        realm_s: String,
+        username: Option<String>,
+        email: Option<String>,
+        credential_handle: Option<String>,
+        disabled: i64,
+    ) -> Result<User, StoreError> {
+        Ok(User {
+            id: parse_id(id_s)?,
+            realm_id: parse_id(realm_s)?,
+            username,
+            email,
+            credential_handle,
+            disabled: disabled != 0,
+        })
+    }
+
+    fn query_user(
+        &mut self,
+        sql: &str,
+        p1: &str,
+        p2: Option<&str>,
+    ) -> Result<Option<User>, StoreError> {
+        let mapped = |row: &rusqlite::Row<'_>| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        };
+        let row = match p2 {
+            Some(p2) => self.tx.query_row(sql, params![p1, p2], mapped).optional()?,
+            None => self.tx.query_row(sql, params![p1], mapped).optional()?,
+        };
+        row.map(
+            |(id_s, realm_s, username, email, credential_handle, disabled)| {
+                Self::map_user_row(id_s, realm_s, username, email, credential_handle, disabled)
+            },
+        )
+        .transpose()
+    }
 }
 
 impl UnitOfWork for SqliteUnitOfWork<'_> {
@@ -88,6 +134,24 @@ impl UnitOfWork for SqliteUnitOfWork<'_> {
         .transpose()
     }
 
+    fn list_realms(&mut self) -> Result<Vec<Realm>, StoreError> {
+        let mut stmt = self
+            .tx
+            .prepare("SELECT id, name FROM realms ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id_s, name) = row?;
+            out.push(Realm {
+                id: parse_id(id_s)?,
+                name,
+            });
+        }
+        Ok(out)
+    }
+
     fn put_user(&mut self, user: User) -> Result<(), StoreError> {
         self.mark_dirty();
         self.tx.execute(
@@ -112,37 +176,12 @@ impl UnitOfWork for SqliteUnitOfWork<'_> {
     }
 
     fn get_user(&mut self, id: &VoidId) -> Result<Option<User>, StoreError> {
-        let row = self
-            .tx
-            .query_row(
-                "SELECT id, realm_id, username, email, credential_handle, disabled
-                 FROM users WHERE id = ?1",
-                params![id.as_str()],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, i64>(5)?,
-                    ))
-                },
-            )
-            .optional()?;
-        row.map(
-            |(id_s, realm_s, username, email, credential_handle, disabled)| {
-                Ok(User {
-                    id: parse_id(id_s)?,
-                    realm_id: parse_id(realm_s)?,
-                    username,
-                    email,
-                    credential_handle,
-                    disabled: disabled != 0,
-                })
-            },
+        self.query_user(
+            "SELECT id, realm_id, username, email, credential_handle, disabled
+             FROM users WHERE id = ?1",
+            id.as_str(),
+            None,
         )
-        .transpose()
     }
 
     fn find_user_by_username(
@@ -150,37 +189,55 @@ impl UnitOfWork for SqliteUnitOfWork<'_> {
         realm_id: &RealmId,
         username: &str,
     ) -> Result<Option<User>, StoreError> {
-        let row = self
-            .tx
-            .query_row(
-                "SELECT id, realm_id, username, email, credential_handle, disabled
-                 FROM users WHERE realm_id = ?1 AND username = ?2",
-                params![realm_id.as_str(), username],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, i64>(5)?,
-                    ))
-                },
-            )
-            .optional()?;
-        row.map(
-            |(id_s, realm_s, username, email, credential_handle, disabled)| {
-                Ok(User {
-                    id: parse_id(id_s)?,
-                    realm_id: parse_id(realm_s)?,
-                    username,
-                    email,
-                    credential_handle,
-                    disabled: disabled != 0,
-                })
-            },
+        self.query_user(
+            "SELECT id, realm_id, username, email, credential_handle, disabled
+             FROM users WHERE realm_id = ?1 AND username = ?2",
+            realm_id.as_str(),
+            Some(username),
         )
-        .transpose()
+    }
+
+    fn find_user_by_email(
+        &mut self,
+        realm_id: &RealmId,
+        email: &str,
+    ) -> Result<Option<User>, StoreError> {
+        self.query_user(
+            "SELECT id, realm_id, username, email, credential_handle, disabled
+             FROM users WHERE realm_id = ?1 AND email = ?2 LIMIT 1",
+            realm_id.as_str(),
+            Some(email),
+        )
+    }
+
+    fn list_users(&mut self, realm_id: &RealmId) -> Result<Vec<User>, StoreError> {
+        let mut stmt = self.tx.prepare(
+            "SELECT id, realm_id, username, email, credential_handle, disabled
+             FROM users WHERE realm_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![realm_id.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id_s, realm_s, username, email, credential_handle, disabled) = row?;
+            out.push(Self::map_user_row(
+                id_s,
+                realm_s,
+                username,
+                email,
+                credential_handle,
+                disabled,
+            )?);
+        }
+        Ok(out)
     }
 
     fn put_credential(&mut self, credential: Credential) -> Result<(), StoreError> {
@@ -254,6 +311,32 @@ impl UnitOfWork for SqliteUnitOfWork<'_> {
             })
         })
         .transpose()
+    }
+
+    fn list_clients(&mut self, realm_id: &RealmId) -> Result<Vec<Client>, StoreError> {
+        let mut stmt = self.tx.prepare(
+            "SELECT id, realm_id, redirect_uris, public
+             FROM clients WHERE realm_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![realm_id.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id_s, realm_s, uris_raw, public) = row?;
+            out.push(Client {
+                id: parse_id(id_s)?,
+                realm_id: parse_id(realm_s)?,
+                redirect_uris: decode_string_list(&uris_raw)?,
+                public: public != 0,
+            });
+        }
+        Ok(out)
     }
 
     fn put_session(&mut self, session: Session) -> Result<(), StoreError> {
@@ -468,6 +551,20 @@ impl UnitOfWork for SqliteUnitOfWork<'_> {
         self.tx.execute(
             "UPDATE refresh_tokens SET revoked = 1 WHERE token_hash = ?1",
             params![token_hash],
+        )?;
+        Ok(())
+    }
+
+    fn revoke_refresh_tokens_for_session(
+        &mut self,
+        realm_id: &RealmId,
+        session_id: &SessId,
+    ) -> Result<(), StoreError> {
+        self.mark_dirty();
+        self.tx.execute(
+            "UPDATE refresh_tokens SET revoked = 1
+             WHERE realm_id = ?1 AND session_id = ?2 AND revoked = 0",
+            params![realm_id.as_str(), session_id.as_str()],
         )?;
         Ok(())
     }

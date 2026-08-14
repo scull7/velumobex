@@ -81,6 +81,15 @@ impl Store for SqliteStore {
     }
 }
 
+impl Store for Arc<SqliteStore> {
+    fn with_uow<T, F>(&self, f: F) -> Result<T, StoreError>
+    where
+        F: FnOnce(&mut dyn UnitOfWork) -> Result<T, StoreError>,
+    {
+        (**self).with_uow(f)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +372,100 @@ mod tests {
     }
 
     #[test]
+    fn refresh_tokens_revoke_for_session() {
+        let (fake, clock_arc) = fixed_clock();
+        let (_dir, store) = open_temp(clock_arc);
+        let realm = sample_realm();
+        let other_realm = Realm {
+            id: RealmId::generate().expect("other realm"),
+            name: "other".into(),
+        };
+        let user_id = VoidId::generate().expect("user");
+        let client_id = ClientId::generate().expect("client");
+        let session_id = SessId::generate().expect("sess");
+        let other_session = SessId::generate().expect("other sess");
+        let expires_at = fake.now() + Duration::from_secs(3600);
+
+        let bound = RefreshToken {
+            realm_id: realm.id.clone(),
+            client_id: client_id.clone(),
+            user_id: user_id.clone(),
+            token_hash: "bound-hash".into(),
+            expires_at,
+            revoked: false,
+            session_id: Some(session_id.clone()),
+        };
+        let other_sess_token = RefreshToken {
+            realm_id: realm.id.clone(),
+            client_id: client_id.clone(),
+            user_id: user_id.clone(),
+            token_hash: "other-sess-hash".into(),
+            expires_at,
+            revoked: false,
+            session_id: Some(other_session),
+        };
+        let other_realm_token = RefreshToken {
+            realm_id: other_realm.id.clone(),
+            client_id: client_id.clone(),
+            user_id: user_id.clone(),
+            token_hash: "other-realm-hash".into(),
+            expires_at,
+            revoked: false,
+            session_id: Some(session_id.clone()),
+        };
+
+        store
+            .with_uow(|uow| {
+                uow.put_realm(realm.clone())?;
+                uow.put_realm(other_realm.clone())?;
+                uow.put_refresh_token(bound)?;
+                uow.put_refresh_token(other_sess_token)?;
+                uow.put_refresh_token(other_realm_token)?;
+                uow.append_event(realm_created(&realm))?;
+                Ok(())
+            })
+            .expect("put");
+
+        store
+            .with_uow(|uow| {
+                uow.revoke_refresh_tokens_for_session(&realm.id, &session_id)?;
+                uow.append_event(NewEvent {
+                    kind: EventKind::RefreshRevoked,
+                    realm_id: Some(realm.id.clone()),
+                    actor: Actor::User(user_id.clone()),
+                    payload: EventPayload::RefreshRevoked {
+                        client_id: client_id.clone(),
+                        user_id: user_id.clone(),
+                        realm_id: realm.id.clone(),
+                    },
+                })?;
+                Ok(())
+            })
+            .expect("revoke session");
+
+        store
+            .with_uow(|uow| {
+                assert!(
+                    uow.get_refresh_token_by_hash("bound-hash")?
+                        .expect("bound")
+                        .revoked
+                );
+                assert!(
+                    !uow.get_refresh_token_by_hash("other-sess-hash")?
+                        .expect("other sess")
+                        .revoked
+                );
+                assert!(
+                    !uow.get_refresh_token_by_hash("other-realm-hash")?
+                        .expect("other realm")
+                        .revoked
+                );
+                Ok(())
+            })
+            .expect("check");
+    }
+
+    #[test]
     fn fake_clock_sets_occurred_at() {
         let (fake, clock_arc) = fixed_clock();
         let expected = fake.now();
@@ -458,7 +561,10 @@ mod tests {
 
         store
             .with_uow(|uow| {
-                assert_eq!(uow.get_user(&user.id)?.expect("user").username.as_deref(), Some("alice"));
+                assert_eq!(
+                    uow.get_user(&user.id)?.expect("user").username.as_deref(),
+                    Some("alice")
+                );
                 assert_eq!(uow.get_client(&client.id)?.expect("client"), client);
                 assert_eq!(uow.get_session(&session.id)?.expect("sess"), session);
                 let sk = uow.get_active_signing_key(&realm.id)?.expect("key");
@@ -625,5 +731,98 @@ mod tests {
                 Ok(())
             })
             .expect("get");
+    }
+
+    #[test]
+    fn list_realms_users_clients_scoped_and_ordered() {
+        let (_clock, clock_arc) = fixed_clock();
+        let (_dir, store) = open_temp(clock_arc);
+
+        let realm_b = Realm {
+            id: RealmId::generate().expect("id"),
+            name: "beta".into(),
+        };
+        let realm_a = Realm {
+            id: RealmId::generate().expect("id"),
+            name: "alpha".into(),
+        };
+        let user_a = User {
+            id: VoidId::generate().expect("id"),
+            realm_id: realm_a.id.clone(),
+            username: Some("alice".into()),
+            email: None,
+            credential_handle: None,
+            disabled: false,
+        };
+        let user_b = User {
+            id: VoidId::generate().expect("id"),
+            realm_id: realm_a.id.clone(),
+            username: Some("bob".into()),
+            email: None,
+            credential_handle: None,
+            disabled: false,
+        };
+        let user_other = User {
+            id: VoidId::generate().expect("id"),
+            realm_id: realm_b.id.clone(),
+            username: Some("other".into()),
+            email: None,
+            credential_handle: None,
+            disabled: false,
+        };
+        let client_a = Client::public(
+            ClientId::generate().expect("id"),
+            realm_a.id.clone(),
+            vec!["https://a.example/cb".into()],
+        );
+        let client_b = Client::public(
+            ClientId::generate().expect("id"),
+            realm_a.id.clone(),
+            vec!["https://b.example/cb".into()],
+        );
+        let client_other = Client::public(
+            ClientId::generate().expect("id"),
+            realm_b.id.clone(),
+            vec!["https://other.example/cb".into()],
+        );
+
+        store
+            .with_uow(|uow| {
+                uow.put_realm(realm_b.clone())?;
+                uow.put_realm(realm_a.clone())?;
+                uow.put_user(user_b.clone())?;
+                uow.put_user(user_a.clone())?;
+                uow.put_user(user_other.clone())?;
+                uow.put_client(client_b.clone())?;
+                uow.put_client(client_a.clone())?;
+                uow.put_client(client_other.clone())?;
+                uow.append_event(realm_created(&realm_a))?;
+                uow.append_event(realm_created(&realm_b))?;
+                Ok(())
+            })
+            .expect("seed");
+
+        store
+            .with_uow(|uow| {
+                let realms = uow.list_realms()?;
+                assert_eq!(realms.len(), 2);
+                assert_eq!(realms[0].name, "alpha");
+                assert_eq!(realms[1].name, "beta");
+
+                let users = uow.list_users(&realm_a.id)?;
+                assert_eq!(users.len(), 2);
+                assert!(users.iter().all(|u| u.realm_id == realm_a.id));
+                assert!(users[0].id.as_str() <= users[1].id.as_str());
+
+                let clients = uow.list_clients(&realm_a.id)?;
+                assert_eq!(clients.len(), 2);
+                assert!(clients.iter().all(|c| c.realm_id == realm_a.id));
+                assert!(clients[0].id.as_str() <= clients[1].id.as_str());
+
+                assert_eq!(uow.list_users(&realm_b.id)?.len(), 1);
+                assert_eq!(uow.list_clients(&realm_b.id)?.len(), 1);
+                Ok(())
+            })
+            .expect("list");
     }
 }

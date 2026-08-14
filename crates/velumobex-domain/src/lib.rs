@@ -11,9 +11,7 @@ pub use entities::{
     User,
 };
 pub use error::IdError;
-pub use event::{
-    Actor, EventKind, EventPayload, EventRecord, NewEvent, UnknownEventKind,
-};
+pub use event::{Actor, EventKind, EventPayload, EventRecord, NewEvent, UnknownEventKind};
 pub use id::{
     is_alphabet_char, parse_prefixed, ClientId, EvtId, KeyId, RealmId, SessId, VoidId, ALPHABET,
     BODY_LEN,
